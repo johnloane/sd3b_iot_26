@@ -130,13 +130,13 @@
     import { getErrorMessage, showModal, hideModal } from '/static/js/utils.js';
 
     const readingId = {{ sensor_reading.id }};
-    const readingUserId = {{ reading.user_id }};
+    const readingUserId = {{ sensor_reading.user_id }};
 
     // Show edit/delete buttons only if current user owns this post
     async function checkOwnership() {
         const user = await getCurrentUser();
         if (user && user.id === readingUserId) {
-            document.getElementById('postActions').classList.remove('d-none');
+            document.getElementById('readingActions').classList.remove('d-none');
         }
     }
 
@@ -149,17 +149,17 @@
         if (!token) { window.location.href = '/login'; return; }
 
         const formData = new FormData(editForm);
-        const postData = Object.fromEntries(formData.entries());
-        delete postData.post_id;
+        const readingData = Object.fromEntries(formData.entries());
+        delete readingData.reading_id;
 
         try {
-            const response = await fetch(`/api/readings/${readingId}`, {
+            const response = await fetch(`/api/reading/${readingId}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`,
                 },
-                body: JSON.stringify(postData),
+                body: JSON.stringify(readingData),
             });
 
             if (response.status === 401) { window.location.href = '/login'; return; }
@@ -200,7 +200,7 @@
         if (!token) { window.location.href = '/login'; return; }
 
         try {
-            const response = await fetch(`/api/readings/${readingId}`, {
+            const response = await fetch(`/api/reading/${readingId}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${token}` },
             });
