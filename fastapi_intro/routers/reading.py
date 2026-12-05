@@ -6,11 +6,12 @@ from sqlalchemy.orm import selectinload
 import models
 from database import get_db
 from schemas import ReadingResponse, ReadingCreate, ReadingUpdate
+from auth import CurrentUser
 
 router = APIRouter()
 
 @router.get("", response_model=list[ReadingResponse])
-async def get_sensor_readings(reading: ReadingCreate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def get_sensor_readings( db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(select(models.Reading).options(selectinload(models.Reading.author)).order_by(models.Reading.date_timestamp.desc()))
     sensor_readings = result.scalars().all()
     return sensor_readings
@@ -25,15 +26,11 @@ async def get_sensor_reading(sensor_reading_id:int, db: Annotated[AsyncSession, 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sensor reading not found")
 
 @router.post("", response_model=ReadingResponse, status_code = status.HTTP_201_CREATED)
-async def create_reading(reading: ReadingCreate, db: Annotated[AsyncSession, Depends(get_db)]):
-    result = await db.execute(select(models.User).where(models.User.id == reading.user_id))
-    user = result.scalars().first()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+async def create_reading(reading: ReadingCreate, current_user: CurrentUser, db: Annotated[AsyncSession, Depends(get_db)]):
     new_reading = models.Reading(
         sensor = reading.sensor,
         content = reading.content,
-        user_id = reading.user_id
+        user_id = current_user.id
     )
     db.add(new_reading)
     await db.commit()
@@ -45,20 +42,22 @@ async def create_reading(reading: ReadingCreate, db: Annotated[AsyncSession, Dep
 async def update_reading_full(
     reading_id: int,
     reading_data: ReadingCreate,
+    current_user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     result = await db.execute(select(models.Reading).where(models.Reading.id == reading_id))
     reading = result.scalars().first()
     if not reading:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reading not found")
-    if reading_data.user_id != reading.user_id:
-        result = await db.execute(select(models.User).where(models.User.id == reading_data.user_id))
-        user = result.scalars().first()
-        if not user:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if reading.user_id != current_user.id:
+        raise HTTPException(
+            status_code = status.HTTP_403_FORBIDDEN,
+            detail = "Not authorized to update this reading",
+            headers = {"WWW-Authenticate": "Bearer"}
+        )
     reading.sensor = reading_data.sensor
     reading.content = reading_data.content
-    reading.user_id = reading_data.user_id
+    
     await db.commit()
     await db.refresh(reading, attribute_names=["author"])
     return reading
@@ -68,12 +67,19 @@ async def update_reading_full(
 async def update_reading_partial(
     reading_id: int, 
     reading_data: ReadingUpdate,
+    current_user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     result = await db.execute(select(models.Reading).where(models.Reading.id == reading_id))
     reading = result.scalars().first()
     if not reading:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reading not found")
+    if reading.user_id != current_user.id:
+        raise HTTPException(
+            status_code = status.HTTP_403_FORBIDDEN,
+            detail = "Not authorized to update this reading",
+            headers = {"WWW-Authenticate": "Bearer"}
+        )
     update_data = reading_data.model_dump(exclude_unset=True)
     for field, value in update_data.items():
         setattr(reading, field, value)
@@ -83,10 +89,16 @@ async def update_reading_partial(
 
 
 @router.delete("/{reading_id}", status_code = status.HTTP_204_NO_CONTENT)
-async def delete_reading(reading_id:int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def delete_reading(reading_id:int, current_user: CurrentUser, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(select(models.Reading).where(models.Reading.id == reading_id))
     reading = result.scalars().first()
     if not reading:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reading not found")
+    if reading.user_id != current_user.id:
+        raise HTTPException(
+            status_code = status.HTTP_403_FORBIDDEN,
+            detail = "Not authorized to update this reading",
+            headers = {"WWW-Authenticate": "Bearer"}
+        )
     await db.delete(reading)
     await db.commit()

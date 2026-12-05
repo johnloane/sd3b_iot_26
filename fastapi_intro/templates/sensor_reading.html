@@ -20,8 +20,7 @@
       <p class="article-content">{{ sensor_reading.content }}</p>
       <!-- Only show edit/delete options if the user is the author -->
       <!-- TODO: Add user authentication and authorization -->
-      {% if sensor_reading.user_id == 4 %}
-      <div class="post-actions mt-3 pt-3 border-top">
+      <div id="readingActions" class="post-actions mt-3 pt-3 border-top d-none">
           <button type="button"
                   class="btn btn-outline-secondary me-1"
                   data-bs-toggle="modal"
@@ -31,7 +30,6 @@
                   data-bs-toggle="modal"
                   data-bs-target="#deleteModal">Delete Reading</button>
       </div>
-      {% endif %}
       <!-- TODO: Add user authentication and authorization -->
     </div>
   </div>
@@ -128,95 +126,109 @@
 {% endblock content %}
 {% block scripts %}
     <script type="module">
-    import {
-      getErrorMessage,
-      hideModal,
-      showModal,
-    } from "/static/js/utils.js";
+    import { getCurrentUser, getToken } from '/static/js/auth.js';
+    import { getErrorMessage, showModal, hideModal } from '/static/js/utils.js';
 
-    // Get reading ID from Jinja2 template
     const readingId = {{ sensor_reading.id }};
+    const readingUserId = {{ reading.user_id }};
 
-    // Edit Post Form Handler
-    const editForm = document.getElementById("editReadingForm");
-    editForm.addEventListener("submit", async (event) => {
-      // Stop default form submission - we'll handle it with JavaScript
-      event.preventDefault();
-
-      // Gather form values into a plain object
-      const formData = new FormData(editForm);
-      const readingData = Object.fromEntries(formData.entries());
-
-      // Remove reading_id from data (it's in the URL, not the body)
-      delete readingData.reading_id;
-
-      try {
-        // PATCH for partial update (just title and content, not user_id)
-        const response = await fetch(`/api/reading/${readingId}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(readingData),
-        });
-
-        if (response.ok) {
-          document.getElementById("successMessage").textContent =
-            "Reading updated successfully!";
-
-          hideModal("editModal");
-          showModal("successModal");
-
-          document
-            .getElementById("successModal")
-            .addEventListener(
-              "hidden.bs.modal",
-              () => {
-                window.location.reload();
-              },
-              { once: true },
-            );
-        } else {
-          const error = await response.json();
-          document.getElementById("errorMessage").textContent =
-            getErrorMessage(error);
-
-          hideModal("editModal");
-          showModal("errorModal");
+    // Show edit/delete buttons only if current user owns this post
+    async function checkOwnership() {
+        const user = await getCurrentUser();
+        if (user && user.id === readingUserId) {
+            document.getElementById('postActions').classList.remove('d-none');
         }
-      } catch (error) {
-        document.getElementById("errorMessage").textContent =
-          "Network error. Please check your connection and try again.";
-        showModal("errorModal");
-      }
+    }
+
+    // Edit Reading Form Handler
+    const editForm = document.getElementById('editReadingForm');
+    editForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        const token = getToken();
+        if (!token) { window.location.href = '/login'; return; }
+
+        const formData = new FormData(editForm);
+        const postData = Object.fromEntries(formData.entries());
+        delete postData.post_id;
+
+        try {
+            const response = await fetch(`/api/readings/${readingId}`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`,
+                },
+                body: JSON.stringify(postData),
+            });
+
+            if (response.status === 401) { window.location.href = '/login'; return; }
+            if (response.status === 403) {
+                document.getElementById('errorMessage').textContent =
+                    'You are not authorized to edit this post.';
+                hideModal('editModal');
+                showModal('errorModal');
+                return;
+            }
+
+            if (response.ok) {
+                document.getElementById('successMessage').textContent =
+                    'Post updated successfully!';
+                hideModal('editModal');
+                showModal('successModal');
+
+                document.getElementById('successModal').addEventListener('hidden.bs.modal', () => {
+                    window.location.reload();
+                }, { once: true });
+            } else {
+                const error = await response.json();
+                document.getElementById('errorMessage').textContent = getErrorMessage(error);
+                hideModal('editModal');
+                showModal('errorModal');
+            }
+        } catch (error) {
+            document.getElementById('errorMessage').textContent =
+                'Network error. Please check your connection and try again.';
+            showModal('errorModal');
+        }
     });
 
-    // Delete Post Handler - listen for click on delete button
-    const deleteButton = document.getElementById("confirmDelete");
-    deleteButton.addEventListener("click", async () => {
-      try {
-        // DELETE request - no body needed, post_id is in the URL
-        const response = await fetch(`/api/reading/${readingId}`, {
-          method: "DELETE",
-        });
+    // Delete Post Handler
+    const deleteButton = document.getElementById('confirmDelete');
+    deleteButton.addEventListener('click', async () => {
+        const token = getToken();
+        if (!token) { window.location.href = '/login'; return; }
 
-        // 204 = No Content (success)
-        if (response.status === 204) {
-          // Post is gone, redirect to home page
-          window.location.href = "/";
-        } else {
-          const error = await response.json();
-          document.getElementById("errorMessage").textContent =
-            getErrorMessage(error);
+        try {
+            const response = await fetch(`/api/readings/${readingId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` },
+            });
 
-          hideModal("deleteModal");
-          showModal("errorModal");
+            if (response.status === 401) { window.location.href = '/login'; return; }
+            if (response.status === 403) {
+                document.getElementById('errorMessage').textContent =
+                    'You are not authorized to delete this post.';
+                hideModal('deleteModal');
+                showModal('errorModal');
+                return;
+            }
+
+            if (response.status === 204) {
+                window.location.href = '/';
+            } else {
+                const error = await response.json();
+                document.getElementById('errorMessage').textContent = getErrorMessage(error);
+                hideModal('deleteModal');
+                showModal('errorModal');
+            }
+        } catch (error) {
+            document.getElementById('errorMessage').textContent =
+                'Network error. Please check your connection and try again.';
+            showModal('errorModal');
         }
-      } catch (error) {
-        document.getElementById("errorMessage").textContent =
-          "Network error. Please check your connection and try again.";
-        showModal("errorModal");
-      }
     });
+
+    checkOwnership();
     </script>
 {% endblock scripts %}
